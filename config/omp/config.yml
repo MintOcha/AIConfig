@@ -39,35 +39,6 @@ dev:
   autoqaConsent: granted
 defaultThinkingLevel: auto
 hideThinkingBlock: false
-retry:
-  fallbackChains:
-    web:
-      - web/parallel
-      - web/perplexity
-      - google/gemini-2.5-flash
-      - google-antigravity/gemini-2.5-flash
-      - anthropic/claude-haiku-4-5
-      - openai-codex/gpt-5.6-sol
-      - xai/grok-4.5
-      - xai-oauth/grok-4.5
-      - web/zai
-      - web/exa
-      - web/tinyfish
-      - web/jina
-      - web/kagi
-      - web/tavily
-      - web/firecrawl
-      - web/brave
-      - web/kimi
-      - web/synthetic
-      - web/ollama
-      - web/searxng
-      - web/startpage
-      - web/duckduckgo
-      - web/ecosia
-      - web/google
-      - web/mojeek
-      - web/public
 find:
   enabled: "off"
 ask:
