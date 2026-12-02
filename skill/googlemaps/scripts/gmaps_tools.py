@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keyless Google Maps & routing tools for IternaryVerifier.
+"""Keyless Google Maps & routing tools.
 
 Supports:
   1. Non-hotel place resolution & Google Maps reviews (relevant, recent, lowest-rated)
@@ -13,6 +13,7 @@ Uses Python standard library only; no API keys or browser required.
 from __future__ import annotations
 
 import argparse
+import base64
 import html
 import json
 import math
@@ -20,6 +21,9 @@ import re
 import sys
 import urllib.parse
 import urllib.request
+from datetime import date
+from decimal import Decimal
+from html.parser import HTMLParser
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -459,19 +463,47 @@ def is_google_hotels_url(url: str) -> bool:
 
 
 def normalize_hotel_reviews_url(url: str) -> str:
-    base = url.split("?")[0].rstrip("/")
+    base = url.split('?')[0].rstrip('/').removesuffix('/prices')
     if not base.endswith("/reviews"):
         base += "/reviews"
     return base
 
 
-def normalize_hotel_prices_url(url: str) -> str:
-    base = url.split("?")[0].rstrip("/")
-    if base.endswith("/reviews"):
-        base = base[: -len("/reviews")]
-    if not base.endswith("/prices"):
-        base += "/prices"
-    return base + "?hl=en"
+def normalize_hotel_prices_url(
+    url: str, *, stay: tuple[date, date] | None = None, adults: int = 2, currency: str | None = None
+) -> str:
+    parts = urllib.parse.urlsplit(url)
+    path = parts.path.rstrip('/').removesuffix('/reviews').removesuffix('/prices') + '/prices'
+    params = dict(urllib.parse.parse_qsl(parts.query))
+    params['hl'] = 'en'
+    if currency:
+        if currency == 'SGD':
+            params.setdefault('gl', 'sg')
+        params['curr'] = currency
+    if stay:
+        def varint(value: int) -> bytes:
+            encoded = bytearray()
+            while value >= 128:
+                encoded.append((value & 127) | 128)
+                value >>= 7
+            encoded.append(value)
+            return bytes(encoded)
+
+        def message(tag: int, payload: bytes) -> bytes:
+            return bytes([tag]) + varint(len(payload)) + payload
+
+        def travel_date(day: date) -> bytes:
+            return b'\x08' + varint(day.year) + bytes([16, day.month, 24, day.day])
+
+        # Google Hotels' Prices tab stores the date range and adult entries in the ts link token.
+        dates = message(10, travel_date(stay[0])) + message(18, travel_date(stay[1]))
+        selection = b'\x0a\x02\x1a\x00' + message(18, message(18, dates + b'\x18\x01') + b'\x32\x02\x08\x01')
+        people = message(18, b'\x0a\x02\x08\x03' * adults + b'\x10\x01') if adults != 2 else b''
+        token = b'\x08\x01' + people + message(26, selection)
+        if currency:
+            token += message(42, message(10, message(58, currency.encode('ascii'))) + b'\x1a\x00')
+        params.update(ts=base64.urlsafe_b64encode(token).decode().rstrip('='), ap='MAE')
+    return urllib.parse.urlunsplit(parts._replace(path=path, query=urllib.parse.urlencode(params), fragment=''))
 
 
 def find_google_hotel_url(query: str) -> str | None:
@@ -555,63 +587,110 @@ def fetch_google_travel_reviews(raw_html: str, source_url: str, sort: int = 4, l
     return reviews
 
 
-def parse_google_travel_prices(prices_url: str) -> dict:
-    """Fetch and parse live nightly prices and OTA offers from Google Hotels /prices."""
+class HotelPricePage(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.dates: dict[str, str] = {}
+        self.guests: int | None = None
+        self.rows: list[tuple[bool, list[str]]] = []
+        self._depth = 0
+        self._row_depth = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in {'div', 'input'}:
+            return
+        attrs = dict(attrs)
+        label = attrs.get('aria-label', '')
+        if tag == 'input':
+            if label in {'Check-in', 'Check-out'}:
+                self.dates.setdefault(label, attrs.get('value', ''))
+            return
+        self._depth += 1
+        if match := re.fullmatch(r'Number of travelers\. Current number of travelers is (\d+)\.', label):
+            self.guests = int(match[1])
+        classes = attrs.get('class', '').split()
+        if self._row_depth is None and ('CcERhd' in classes or 'KUIwfc' in classes):
+            self._row_depth = self._depth
+            self.rows.append(('KUIwfc' in classes, []))
+
+    def handle_endtag(self, tag):
+        if tag == 'div':
+            if self._depth == self._row_depth:
+                self._row_depth = None
+            self._depth -= 1
+
+    def handle_data(self, data):
+        if self._row_depth is not None and (text := ' '.join(data.split())):
+            self.rows[-1][1].append(text)
+
+
+def parse_google_travel_prices(
+    prices_url: str, *, stay: tuple[date, date] | None = None, adults: int = 2
+) -> dict:
+    """Read Google Hotels' regular and featured quotes for the selected party."""
     try:
         _, raw_html = fetch_text(prices_url)
-    except Exception as exc:
-        return {"source_url": prices_url, "error": str(exc), "offers": []}
+    except OSError as exc:
+        if stay:
+            raise
+        return {'source_url': prices_url, 'error': str(exc), 'offers': []}
+    page = HotelPricePage()
+    page.feed(raw_html)
+    nights = (stay[1] - stay[0]).days if stay else None
+    if stay:
+        expected = [f'{day:%a, %b} {day.day}' for day in stay]
+        actual = [page.dates.get(label) for label in ('Check-in', 'Check-out')]
+        if actual != expected or page.guests != adults:
+            raise ValueError(f'Google Hotels did not apply the stay search: dates={actual}, travelers={page.guests}')
 
-    text = re.sub(r"<script[^>]*>.*?</script>", " ", raw_html, flags=re.S)
-    text = re.sub(r"<style[^>]*>.*?</style>", " ", text, flags=re.S)
-    text = html.unescape(re.sub(r"<[^>]+>", "\n", text))
-    lines = [line.strip().replace("\xa0", " ") for line in text.splitlines() if line.strip()]
-
-    typical_range = None
-    for line in lines:
-        if "typically costs between" in line.lower():
-            typical_range = line
-            break
-
+    price_pattern = re.compile(r'(?:[A-Z]{3}|[A-Z]{0,2}\$|₫|¥|€|£)\s?([\d,]+(?:\.\d+)?)')
     offers: list[dict] = []
-    seen_providers: set[str] = set()
-    for i, line in enumerate(lines):
-        if line != "Stay total with taxes + fees":
+    seen = set()
+    for featured, row in page.rows:
+        if not row:
             continue
-        price_candidates = [
-            w for w in lines[i + 1 : min(len(lines), i + 6)]
-            if re.match(r"^(?:[A-Z]{2,3}|[A-Z]{0,2}\$|¥|€|£)\s?[\d,]+(?:\.\d+)?$", w)
-        ]
-        if not price_candidates:
+        details = ' '.join(row)
+        guest_counts = {int(n) for n in re.findall(r'\b(\d+) guests?\b', details)}
+        if stay and (guest_counts and adults not in guest_counts or adults > 2 and not guest_counts):
             continue
-        nightly_with_taxes = price_candidates[-2] if len(price_candidates) >= 2 else price_candidates[0]
-        stay_total = price_candidates[-1]
-
-        provider = None
-        cancellation = None
-        for j in range(i - 1, max(-1, i - 10), -1):
-            w = lines[j]
-            if w in {"Total per night", "Nightly price with taxes + fees", "·", ",", "Prices", "Visit site"}:
+        if featured:
+            # Expanded ads may list room rates for different party sizes; do not mix them.
+            if len(guest_counts) > 1:
                 continue
-            if "cancellation" in w.lower() or "refundable" in w.lower():
-                cancellation = w
+            prices = [text for text in row if price_pattern.fullmatch(text)]
+            if not prices or len(set(prices)) != 1:
                 continue
-            provider = w
-            break
-        if provider and provider not in seen_providers:
-            seen_providers.add(provider)
-            offers.append({
-                "provider": provider,
-                "nightly_with_taxes": nightly_with_taxes,
-                "stay_total_with_taxes": stay_total,
-                "cancellation": cancellation,
-            })
-
+            nightly = prices[0]
+            total = nightly if nights == 1 else None
+        else:
+            if 'Stay total with taxes + fees' not in row:
+                continue
+            prices = [text for text in row[row.index('Stay total with taxes + fees') + 1:] if price_pattern.fullmatch(text)]
+            if not prices:
+                continue
+            nightly, total = prices[max(0, len(prices) - 2)], prices[-1]
+        provider = 'Official Site' if 'Official Site' in row else row[0]
+        key = (provider, price_pattern.fullmatch(nightly)[1], price_pattern.fullmatch(total)[1] if total else None)
+        if key in seen:
+            continue
+        seen.add(key)
+        offers.append({
+            'provider': provider,
+            'nightly_with_taxes': nightly,
+            'stay_total_with_taxes': total,
+            'guests': next(iter(guest_counts)) if len(guest_counts) == 1 else None,
+            'cancellation': next((text for text in row if re.search(r'\bcancellation\b|\brefundable\b', text, re.I)), None),
+        })
+    offers.sort(key=lambda offer: Decimal(price_pattern.fullmatch(offer['nightly_with_taxes'])[1].replace(',', '')))
+    typical_range = re.search(r'>([^<>]*typically costs between[^<>]*)<', raw_html, re.I)
     return {
-        "source_url": prices_url,
-        "typical_range": typical_range,
-        "lowest_offer": offers[0] if offers else None,
-        "offers": offers[:10],
+        'source_url': prices_url,
+        'check_in': stay[0].isoformat() if stay else page.dates.get('Check-in'),
+        'check_out': stay[1].isoformat() if stay else page.dates.get('Check-out'),
+        'guests': page.guests,
+        'typical_range': html.unescape(typical_range[1]).strip() if typical_range else None,
+        'lowest_offer': offers[0] if offers else None,
+        'offers': offers[:10],
     }
 
 
@@ -657,7 +736,7 @@ def fetch_hotel_reviews_and_prices(hotel_url: str, limit: int = 10) -> dict:
         "source_url": reviews_url,
         "google_rating": rating,
         "google_review_count": review_count,
-        "prices": parse_google_travel_prices(normalize_hotel_prices_url(reviews_url)),
+        "prices": parse_google_travel_prices(normalize_hotel_prices_url(hotel_url)),
         "topics": topics,
         "relevant_reviews": fetch_google_travel_reviews(raw_html, reviews_url, sort=1, limit=limit),
         "recent_reviews": fetch_google_travel_reviews(raw_html, reviews_url, sort=2, limit=limit),
@@ -696,6 +775,13 @@ def main() -> int:
     p_rev.add_argument("--maps", action="store_true", help="Skip Google Hotels lookup and resolve as Google Maps place")
     p_rev.add_argument("--limit", type=int, default=5, help="Max reviews per sort bucket (default 5)")
 
+    p_price = sub.add_parser('prices', help='Compare Google Hotels offers for specific dates and adults.')
+    p_price.add_argument('--url', required=True, help='Google Hotels entity URL')
+    p_price.add_argument('--check-in', required=True, type=date.fromisoformat)
+    p_price.add_argument('--check-out', required=True, type=date.fromisoformat)
+    p_price.add_argument('--adults', type=int, default=2)
+    p_price.add_argument('--currency', type=str.upper, default='SGD')
+
     args = parser.parse_args()
     try:
         if args.command == "near":
@@ -720,6 +806,16 @@ def main() -> int:
                 limit=args.limit,
                 mode=args.mode,
             )
+        elif args.command == 'prices':
+            if not is_google_hotels_url(args.url):
+                p_price.error('--url must be a Google Hotels entity URL')
+            if args.check_out <= args.check_in or not 1 <= args.adults <= 16:
+                p_price.error('choose a later checkout date and 1–16 adults')
+            if not re.fullmatch(r'[A-Z]{3}', args.currency):
+                p_price.error('--currency must be a three-letter currency code')
+            stay = (args.check_in, args.check_out)
+            url = normalize_hotel_prices_url(args.url, stay=stay, adults=args.adults, currency=args.currency)
+            out = parse_google_travel_prices(url, stay=stay, adults=args.adults)
         elif args.command == "reviews":
             if args.url and is_google_hotels_url(args.url):
                 out = fetch_hotel_reviews_and_prices(args.url, limit=args.limit)

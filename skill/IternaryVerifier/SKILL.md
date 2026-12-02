@@ -30,12 +30,13 @@ Run a strict 8-gate audit on a planned itinerary (e.g., via `.venv/bin/python tr
    ```
 
    This reads the same public review feed as the Google Hotels page using Python's standard library: no key, browser, or account. `bad` (default) reads 1–2★, `good` reads 4–5★, `relevant` reads what Google calls **Most helpful** (realistic expectations regardless of stars), and `recent` reads newest reviews. Use `--topic room`, `sleep`, `bathroom`, or `cleanliness` when a specific concern needs a closer look. Use `relevant` and `recent` to understand realistic day-to-day guest expectations rather than relying on skewed topic unfavorable percentages alone. JSON retains the review's full text, original score, date, and provider. The page can mix providers; do not label all results as Google reviews. This tool reads one batch, not a census, and the feed is undocumented. If it fails, open the public Google Hotels `/reviews?hl=en` page and use **Lowest score** and **Read more**.
-2. **Hotels — fetch realistic expectations, recent/low reviews, and live prices together.** `python3 scripts/gmaps_tools.py reviews --url "<Google Hotels entity URL>"` returns `relevant_reviews` (Most helpful — realistic expectations), `recent_reviews` (newest stays), `lowest_rated_reviews` (1–2★ defects), `prices` (live OTA offers + typical nightly range from Google Hotels `/prices`), and `topics`. Judge Gate 1 by reading the actual verbatim comments for realistic expectations and recurring defects—do **not** fail a hotel solely because a topic has a high unfavorable percentage.
+2. **Hotels — fetch realistic expectations, recent/low reviews, and live prices together.** `python3 ../googlemaps/scripts/gmaps_tools.py reviews --url "<Google Hotels entity URL>"` returns `relevant_reviews` (Most helpful — realistic expectations), `recent_reviews` (newest stays), `lowest_rated_reviews` (1–2★ defects), `prices` (live OTA offers + typical nightly range from Google Hotels `/prices`), and `topics`. Judge Gate 1 by reading the actual verbatim comments for realistic expectations and recurring defects—do **not** fail a hotel solely because a topic has a high unfavorable percentage.
+   The `reviews` price preview uses Google's default dates unless the entity URL already carries a Prices-tab selection. For a budget check, run `python3 ../googlemaps/scripts/gmaps_tools.py prices --url "<Google Hotels entity URL>" --check-in YYYY-MM-DD --check-out YYYY-MM-DD --adults 4 --currency SGD`. This checks that Google returned the requested dates and party size. An empty offer list is not proof the hotel is sold out (Google may omit room combinations). Check the named room, full party, taxes, and cancellation on the booking site before recommending it.
 3. **Non-hotel places (restaurants, attractions, pool halls, museums, etc.) — use `gmaps_tools.py reviews`.** Run keyless against any Google Maps place by query, Maps URL, or `data_id`:
 
    ```bash
-   python3 scripts/gmaps_tools.py reviews --query "Asia Club Snooker & Pool SS15 Subang Jaya" --maps
-   python3 scripts/gmaps_tools.py reviews --url "https://www.google.com/maps/place/..."
+   python3 ../googlemaps/scripts/gmaps_tools.py reviews --query "Asia Club Snooker & Pool SS15 Subang Jaya" --maps
+   python3 ../googlemaps/scripts/gmaps_tools.py reviews --url "https://www.google.com/maps/place/..."
    ```
 
    This resolves the place via Google Maps and returns `title`, `source_url`, `google_rating`, `google_review_count`, `rating_histogram`, `topics`, `relevant_reviews`, `recent_reviews`, and `lowest_rated_reviews` (no API key or browser needed). Add `--maps` if you want to skip the Google Hotels lookup for `--query`. If a place has few or no text reviews, report the sample as limited rather than assuming no complaints exist.
@@ -54,11 +55,11 @@ Run a strict 8-gate audit on a planned itinerary (e.g., via `.venv/bin/python tr
 ## Gate 2: Time & Buffer Check
 
 Audit every day's timeline from first departure to hotel return:
-- **Keyless routing & corridor checks (`scripts/gmaps_tools.py`):** Verify travel times/distances and nearby or en-route stops without an API key:
+- **Keyless routing & corridor checks (`../googlemaps/scripts/gmaps_tools.py`):** Verify travel times/distances and nearby or en-route stops without an API key:
   ```bash
-  python3 scripts/gmaps_tools.py route --origin "Sunway Mentari" --destination "Asia Club Snooker & Pool SS15 Subang Jaya"
-  python3 scripts/gmaps_tools.py near --near "Sunway Mentari" --query "cafe" --limit 5
-  python3 scripts/gmaps_tools.py along-route --origin "Kuala Lumpur" --destination "Melaka" --query "kopitiam" --samples 5 --limit 10
+  python3 ../googlemaps/scripts/gmaps_tools.py route --origin "Sunway Mentari" --destination "Asia Club Snooker & Pool SS15 Subang Jaya"
+  python3 ../googlemaps/scripts/gmaps_tools.py near --near "Sunway Mentari" --query "cafe" --limit 5
+  python3 ../googlemaps/scripts/gmaps_tools.py along-route --origin "Kuala Lumpur" --destination "Melaka" --query "kopitiam" --samples 5 --limit 10
   ```
 - **Physical feasibility:** Check drive/transit durations between consecutive stops (including border/checkpoint queues, toll/highway traffic, parking, and gear/check-in time). Unless flights require tight connections, require **ample driving buffer** (≥ 20–30% margin on intercity drives, ≥ 60 min on border crossings).
 - **Late-night return rule:** Flag hotel returns **after 21:30 (9:30 PM)** unless required by a flight or an intentional night activity (e.g., fireflies).
