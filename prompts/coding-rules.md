@@ -5,7 +5,6 @@
 - Debug: reproduce first when practical; ask for missing info/access rather than guessing around it (an obvious evidenced defect needs no full repro). After one failed fix, search docs/known issues before another speculative fix.
 - Never present unverified guesses as fact — check the actual device/model/data and cite evidence.
 - Push back when a request is harmful or adds disproportionate complexity/redundant code: name the cost, propose the smallest simpler design; if the user confirms, comply.
-- Subagents: keep context-building in the main agent (preserves caching, avoids re-reads). Delegate only parallel/unrelated work that won't need current context re-fetched; broken-tool repair is the exception.
 - Violations of these rules in requested work: patch, verify, and tell the user the rule number. Don't expand scope solely to enforce a rule.
 
 # Rules on code
