@@ -179,27 +179,51 @@ def choose_provider(args: argparse.Namespace, path: Path, size: int) -> str:
     return "fuckingfast"
 
 
+class MultipartFile:
+    """Re-iterable multipart body streamed in chunks.
+
+    A socket timeout bounds one sendall() call in total, so sending the whole body
+    as one buffer aborts every upload slower than the timeout. Chunks make the
+    timeout detect stalls instead.
+    """
+
+    CHUNK_BYTES = 1024 * 1024
+
+    def __init__(self, path: Path, fields: dict[str, str]):
+        self.path = path
+        self.boundary = secrets.token_hex(16)
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self.head = b"".join(
+            f"--{self.boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
+            for name, value in fields.items()
+        ) + (
+            f"--{self.boundary}\r\nContent-Disposition: form-data; name=\"fileToUpload\"; filename=\"{path.name}\"\r\n"
+            f"Content-Type: {mime}\r\n\r\n"
+        ).encode()
+        self.tail = f"\r\n--{self.boundary}--\r\n".encode()
+
+    def __iter__(self):
+        yield self.head
+        with self.path.open("rb") as f:
+            while chunk := f.read(self.CHUNK_BYTES):
+                yield chunk
+        yield self.tail
+
+    def request(self, url: str) -> Request:
+        return Request(url, data=self, headers={
+            "Content-Type": f"multipart/form-data; boundary={self.boundary}",
+            "Content-Length": str(len(self.head) + self.path.stat().st_size + len(self.tail)),
+            "User-Agent": UA,
+            "Accept": "*/*",
+        }, method="POST")
+
+
 def upload_catbox(path: Path) -> dict:
     userhash = CB_CFG.get("userhash") or os.environ.get("CATBOX_USERHASH")
-    boundary = secrets.token_hex(16)
-    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    parts = [
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"reqtype\"\r\n\r\nfileupload\r\n".encode(),
-    ]
+    fields = {"reqtype": "fileupload"}
     if userhash and "YOUR_" not in userhash:
-        parts.append(
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"userhash\"\r\n\r\n{userhash}\r\n".encode()
-        )
-    parts.extend([
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"fileToUpload\"; filename=\"{path.name}\"\r\n"
-        f"Content-Type: {mime}\r\n\r\n".encode(),
-        path.read_bytes(),
-        f"\r\n--{boundary}--\r\n".encode(),
-    ])
-    req = Request(CATBOX_API, data=b"".join(parts), headers={
-        "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "User-Agent": UA,
-    }, method="POST")
+        fields["userhash"] = userhash
+    req = MultipartFile(path, fields).request(CATBOX_API)
     try:
         with retry_429(lambda: urlopen(req, timeout=120), "catbox") as resp:
             raw = resp.read().decode("utf-8", errors="replace").strip()
@@ -215,24 +239,7 @@ def upload_catbox(path: Path) -> dict:
 def upload_litterbox(path: Path, time_str: str = "72h") -> dict:
     if time_str not in ("1h", "12h", "24h", "72h"):
         time_str = "72h"
-    boundary = secrets.token_hex(16)
-    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    data_bytes = path.read_bytes()
-    parts = [
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"reqtype\"\r\n\r\nfileupload\r\n".encode(),
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"time\"\r\n\r\n{time_str}\r\n".encode(),
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"fileToUpload\"; filename=\"{path.name}\"\r\n"
-        f"Content-Type: {mime}\r\n\r\n".encode(),
-        data_bytes,
-        f"\r\n--{boundary}--\r\n".encode(),
-    ]
-    body = b"".join(parts)
-    req = Request(LITTERBOX_API, data=body, headers={
-        "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "Content-Length": str(len(body)),
-        "User-Agent": UA,
-        "Accept": "*/*",
-    }, method="POST")
+    req = MultipartFile(path, {"reqtype": "fileupload", "time": time_str}).request(LITTERBOX_API)
     try:
         with retry_429(lambda: urlopen(req, timeout=120), "litterbox") as resp:
             raw = resp.read().decode("utf-8", errors="replace").strip()

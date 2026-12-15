@@ -1,12 +1,17 @@
 ---
 name: file-upload
-description: Upload files (routing across Catbox, E-Z.Host, FuckingFast), view file details/links, and download from a link or id using scripts/upload.py.
+description: Upload, view, and download files through Catbox, E-Z.Host, or FuckingFast using scripts/upload.py. Use the script, not raw curl; providers can reject curl's default headers with HTTP 403. Share the URL after a successful upload without downloading it again.
 ---
 
 # Unified File Upload
 
 One CLI: `scripts/upload.py`. It routes uploads across a provider table
 (`config.toml`), and also views and downloads files.
+
+Use the script for provider requests so it sends the expected headers. A raw
+`curl` 403 does not establish that the file or share URL is broken. If the
+script itself fails, diagnose and fix its provider handling rather than
+substituting raw `curl`.
 
 ## Setup
 
@@ -21,7 +26,8 @@ None required. On first run `config.example.toml` is copied to `config.toml`
 
 ## Upload
 
-Prints the share URL (add `--json` for full JSON):
+On success, the script prints the share URL (add `--json` for full JSON).
+Share that URL without re-downloading the file:
 
 ```bash
 python scripts/upload.py /path/to/file.zip          # routes automatically
