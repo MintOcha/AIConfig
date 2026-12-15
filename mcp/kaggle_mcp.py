@@ -3,7 +3,8 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #   "fastmcp==3.4.5",
-#   "kaggle>=2.2.4",
+#   "kaggle>=2.2.5",
+#   "six",  # kaggle 2.2.5 imports six but does not declare it
 # ]
 # ///
 from __future__ import annotations
@@ -318,6 +319,9 @@ def _accounts() -> dict[str, str]:
                 probe = subprocess.run([*_resolve_kaggle_cmd(), 'config', 'view'], env=env,
                                        capture_output=True, text=True, timeout=15)
                 if probe.returncode:
+                    _lines = (probe.stderr or '').strip().splitlines()
+                    _detail = (_lines[0] if _lines else '').replace(token, '<redacted>')[:300]
+                    print(f"kaggle-mcp: _accounts probe failed rc={probe.returncode}: {_detail}", file=sys.stderr, flush=True)
                     continue
                 match = re.search(r'^\s*-?\s*username:\s*(\S+)', probe.stdout, re.M)
                 owner = match[1] if match else None

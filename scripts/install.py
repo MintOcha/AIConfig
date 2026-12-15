@@ -455,12 +455,15 @@ def install_mcps(h_id: str, target_home: Path, dry_run: bool) -> None:
 
         if transport == "url":
             url = server.get("url", "")
-            _write_mcp_to_harness(h_id, target_home, sid, {"url": url})
+            mcp_def = {"url": url}
         else:
             cmd = render_template(server.get("command", ""), target_home)
             raw_args = server.get("args", [])
             args = [render_template(a, target_home) for a in raw_args]
-            _write_mcp_to_harness(h_id, target_home, sid, {"command": cmd, "args": args})
+            mcp_def = {"command": cmd, "args": args}
+        if h_id == "omp" and "omp_timeout_ms" in server:
+            mcp_def["timeout"] = server["omp_timeout_ms"]
+        _write_mcp_to_harness(h_id, target_home, sid, mcp_def)
 
         success(f"Installed MCP: {sid}")
 
