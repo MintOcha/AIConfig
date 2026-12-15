@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cloudflare"
+  short_description: "Deploy sites and manage Cloudflare Tunnels"
+  default_prompt: "Use $cloudflare to deploy this site to my domain."
