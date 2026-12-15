@@ -15,6 +15,7 @@ Use the repository adapter's `session_*` MCP tools, or its CLI. Both use the exi
 
 ```bash
 colabctl() { uv run --script "$HOME/Projects/AIConfig/mcp/colab_mcp.py" "$@"; }
+colabctl accelerators
 colabctl sessions
 colabctl new -s gemma-v3-eval --accelerator T4
 colabctl exec -s gemma-v3-eval <<'PY'
@@ -23,13 +24,13 @@ subprocess.run(['nvidia-smi', '-L'], check=True)
 PY
 ```
 
-Reuse an appropriate session if it belongs to this task; do not stop unrelated sessions. Verify the accelerator before model setup. The upstream CLI's bundled operator skill is available through its `skill` command in the existing uv script environment.
+Check `list_accelerators` / `colabctl accelerators` before provisioning to see eligible GPUs/TPUs, compute-unit balance, and whether `--high-mem` is supported or ignored for an accelerator. Reuse an appropriate session if it belongs to this task; do not stop unrelated sessions. If `sessions` shows an unmanaged `[?]` endpoint, attach it with `session_adopt` / `colabctl adopt -s NAME ENDPOINT` or terminate it directly with `session_unassign` / `colabctl unassign ENDPOINT`. Verify the accelerator before model setup. The upstream CLI's bundled operator skill is available through its `skill` command in the existing uv script environment.
 
-Keep cells short: **never run a model download, build, or a blocking server loop directly in a live `exec` cell**. A busy Jupyter kernel serializes later cells, including diagnostics. Start slow setup with `session_launch` / `launch`, then use `session_job_status` / `job-status` and `session_job_logs` / `job-logs` with the returned job ID. A ready server should bind to loopback. For example:
+Keep cells short: **never run a model download, build, or a blocking server loop directly in a live `exec` cell**. A busy Jupyter kernel serializes later cells, including diagnostics. Start slow setup with `session_launch` / `launch`, then use `session_job_status` / `job-status` and `session_job_logs` / `job-logs` with the returned job ID. If an interactive `exec` cell holds GPU VRAM or the exclusive TPU device (`libtpu.so`), run `session_restart_kernel` / `colabctl restart-kernel -s NAME` before `launch` to free it without stopping the VM. A ready server should bind to loopback. For example:
 
 ```bash
 colabctl launch -s gemma-v3-eval -- python /content/setup.py
-colabctl job-logs -s gemma-v3-eval JOB_ID
+colabctl job-logs -s gemma-v3-eval JOB_ID --tail 20
 colabctl session-status -s gemma-v3-eval
 ```
 
